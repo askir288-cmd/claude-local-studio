@@ -1,4 +1,4 @@
-name: Build Windows EXE (Fast)
+name: Fast Build Windows EXE
 
 on:
   push:
@@ -10,25 +10,27 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Скачать код репозитория
+      - name: Скачать код
         uses: actions/checkout@v4
 
-      - name: Настроить Python
+      - name: Настроить Python с кэшем пакетов
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
+          cache: 'pip'
 
-      - name: Быстрая установка библиотек без долгой компиляции
+      - name: Быстрая установка модулей
         run: |
-          pip install llama-cpp-python --extra-index-url https://github.io
-          pip install customtkinter psutil huggingface-hub pyinstaller
+          python -m pip install --upgrade pip
+          pip install --prefer-binary llama-cpp-python customtkinter psutil huggingface-hub hf-transfer pyinstaller
 
-      - name: Собрать EXE файл
+      - name: Сборка EXE
         run: |
           pyinstaller --noconfirm --onefile --windowed --collect-all customtkinter --collect-all llama_cpp --name "ClaudeLocalStudio" claude_ai.py
 
-      - name: Загрузить готовый EXE
+      - name: Быстрая выгрузка EXE
         uses: actions/upload-artifact@v4
         with:
           name: ClaudeLocalStudio-Windows
           path: dist/ClaudeLocalStudio.exe
+          compression-level: 1
