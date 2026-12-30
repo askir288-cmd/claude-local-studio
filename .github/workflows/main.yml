@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE (Fast)
 
 on:
   push:
@@ -18,9 +18,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Установить библиотеки и сборщик
+      - name: Быстрая установка библиотек без долгой компиляции
         run: |
-          pip install customtkinter psutil huggingface-hub llama-cpp-python pyinstaller
+          pip install llama-cpp-python --extra-index-url https://github.io
+          pip install customtkinter psutil huggingface-hub pyinstaller
 
       - name: Собрать EXE файл
         run: |
