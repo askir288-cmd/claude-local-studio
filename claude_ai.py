@@ -8,14 +8,14 @@ import re
 import gc
 from collections import Counter
 
+# Включаем многопоточный Rust-ускоритель скачивания нейросетей (до 10x быстрее)
+os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+
 import psutil
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
-from huggingface_hub import hf_hub_download
-from llama_cpp import Llama
 
-# --- ПАЛИТРА В СТИЛЕ CLAUDE DESKTOP ---
 COLORS = {
     "bg_main": "#1F1E1D",
     "bg_sidebar": "#171615",
@@ -36,10 +36,9 @@ ctk.set_appearance_mode("Dark")
 MODELS_DIR = "./ai_models_storage"
 DB_FILE = "./pc_knowledge_bm25.db"
 MEMORY_FILE = "./long_term_memory.json"
-MAX_FILE_SIZE = 1 * 1024 * 1024  # Лимит 1 МБ на файл при индексации
+MAX_FILE_SIZE = 1 * 1024 * 1024
 MAX_MEMORY_ITEMS = 45
 
-# ПЕРЕДОВЫЕ МОДЕЛИ (HERETIC / UNCENSORED — ПОЛНОЕ СНЯТИЕ ЦЕНЗУРЫ)
 MODES = {
     "Astra 4 • Сверхбыстрая (2.7 ГБ)": {
         "repo": "HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive",
@@ -186,7 +185,7 @@ class ClaudeLocalApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Claude Local Studio 2026 — Next-Gen Uncensored AI")
+        self.title("Claude Local Studio — Turbo Uncensored AI")
         self.geometry("1180x790")
         self.configure(fg_color=COLORS["bg_main"])
 
@@ -221,7 +220,7 @@ class ClaudeLocalApp(ctk.CTk):
         ).pack(side="left")
 
         ctk.CTkLabel(
-            logo_frame, text="2026 CORE", font=ctk.CTkFont(size=10, weight="bold"),
+            logo_frame, text="TURBO CORE", font=ctk.CTkFont(size=10, weight="bold"),
             text_color=COLORS["success"]
         ).pack(side="right", pady=(6, 0))
 
@@ -232,7 +231,7 @@ class ClaudeLocalApp(ctk.CTk):
         ).grid(row=1, column=0, padx=18, pady=(0, 18), sticky="ew")
 
         ctk.CTkLabel(
-            self.sidebar, text="НЕЙРОЯДРО (HERETIC / UNCENSORED)", font=ctk.CTkFont(size=10, weight="bold"),
+            self.sidebar, text="НЕЙРОЯДРО (UNCENSORED)", font=ctk.CTkFont(size=10, weight="bold"),
             text_color=COLORS["text_secondary"]
         ).grid(row=2, column=0, padx=20, pady=(0, 5), sticky="w")
 
@@ -251,7 +250,7 @@ class ClaudeLocalApp(ctk.CTk):
         self.mode_desc.grid(row=4, column=0, padx=20, pady=(4, 10), sticky="w")
 
         self.btn_install = ctk.CTkButton(
-            self.sidebar, text="Скачать ядро версии (<10 ГБ)", fg_color=COLORS["accent"],
+            self.sidebar, text="⚡ Скачать ядро (Турбо-загрузка)", fg_color=COLORS["accent"],
             hover_color=COLORS["accent_hover"], text_color="#FFFFFF", corner_radius=10, height=36,
             font=ctk.CTkFont(size=12, weight="bold"), command=self.start_model_download
         )
@@ -294,7 +293,7 @@ class ClaudeLocalApp(ctk.CTk):
         )
         self.ram_label.pack(padx=12, pady=(10, 2), anchor="w")
 
-        db_status = f"BM25 База: {len(self.pc_index.chunks)} блоков" if self.pc_index.chunks else "Flash-Attn + Q8 KV-Cache"
+        db_status = f"BM25 База: {len(self.pc_index.chunks)} блоков" if self.pc_index.chunks else "HF-Transfer + Q8 KV-Cache"
         self.status_label = ctk.CTkLabel(
             bottom_card, text=db_status, font=ctk.CTkFont(size=11),
             text_color=COLORS["text_secondary"], wraplength=225, justify="left"
@@ -347,7 +346,7 @@ class ClaudeLocalApp(ctk.CTk):
         mem_count = len(self.memory.facts)
         ctk.CTkLabel(
             banner,
-            text=f"Qwen 3.5 & Gemma 4 Heretic • BM25 RAG • Память: {mem_count} фактов • Лимит: 10 ГБ Диск / 6 ГБ ОЗУ",
+            text=f"Turbo Rust Loader • BM25 RAG • Память: {mem_count} фактов • Лимит: 10 ГБ Диск / 6 ГБ ОЗУ",
             font=ctk.CTkFont(size=12), text_color=COLORS["text_secondary"]
         ).pack(pady=(4, 0))
 
@@ -483,19 +482,22 @@ class ClaudeLocalApp(ctk.CTk):
 
     def _download_worker(self, cfg):
         try:
+            # Ленивый импорт ускорителя скачивания
+            from huggingface_hub import hf_hub_download
+
             for f in os.listdir(MODELS_DIR):
                 if f != cfg["filename"] and f.endswith(".gguf"):
                     os.remove(os.path.join(MODELS_DIR, f))
 
-            self.status_label.configure(text=f"Загрузка {cfg['filename'][:22]}...", text_color=COLORS["accent"])
+            self.status_label.configure(text=f"Турбо-загрузка {cfg['filename'][:18]}...", text_color=COLORS["accent"])
             hf_hub_download(
                 repo_id=cfg["repo"],
                 filename=cfg["filename"],
                 local_dir=MODELS_DIR,
                 local_dir_use_symlinks=False
             )
-            self.status_label.configure(text="Ядро 2026 готово! (< 6 ГБ диска)", text_color=COLORS["success"])
-            messagebox.showinfo("Готово", "Передовая модель установлена и готова к работе.")
+            self.status_label.configure(text="Ядро готово! (< 6 ГБ диска)", text_color=COLORS["success"])
+            messagebox.showinfo("Готово", "Модель установлена на максимальной скорости и готова к работе.")
         except Exception as e:
             self.status_label.configure(text="Ошибка загрузки", text_color=COLORS["danger"])
             messagebox.showerror("Ошибка сети", f"Не удалось скачать модель:\n{e}")
@@ -549,7 +551,7 @@ class ClaudeLocalApp(ctk.CTk):
         cfg = MODES[self.current_mode]
         model_path = os.path.join(MODELS_DIR, cfg["filename"])
         if not os.path.exists(model_path):
-            messagebox.showwarning("Ядро не скачано", "Нажмите оранжевую кнопку «Скачать ядро версии» в левой панели.")
+            messagebox.showwarning("Ядро не скачано", "Нажмите оранжевую кнопку «⚡ Скачать ядро» в левой панели.")
             return
 
         self.input_box.delete("1.0", "end")
@@ -565,6 +567,9 @@ class ClaudeLocalApp(ctk.CTk):
         llm = None
         full_reply = ""
         try:
+            # Ленивый импорт движка для мгновенного запуска окна
+            from llama_cpp import Llama
+
             context_data = self.pc_index.search(query, top_k=3)
             sys_msg = cfg["prompt"] + self.memory.get_prompt_block()
             if context_data:
