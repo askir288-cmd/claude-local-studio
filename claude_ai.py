@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import subprocess
 import threading
 import pickle
@@ -8,7 +9,7 @@ import re
 import gc
 from collections import Counter
 
-# --- АВТОУСТАНОВКА ВСТРОЕННЫХ МОДУЛЕЙ ПРИ ПЕРВОМ ЗАПУСКЕ ---
+# --- АВТОУСТАНОВКА ВНУТРЕННИХ МОДУЛЕЙ ПРИ ПЕРВОМ ЗАПУСКЕ ---
 REQUIRED_PACKAGES = {
     "customtkinter": "customtkinter",
     "psutil": "psutil",
@@ -58,7 +59,9 @@ ctk.set_appearance_mode("Dark")
 
 MODELS_DIR = "./ai_models_storage"
 DB_FILE = "./pc_knowledge.db"
+MEMORY_FILE = "./long_term_memory.json"
 MAX_FILE_SIZE = 1 * 1024 * 1024  # Лимит 1 МБ на файл при индексации
+MAX_MEMORY_ITEMS = 40            # Лимит записей памяти (чтобы не тратить ОЗУ и контекст)
 
 MODES = {
     "Astra 3.5 • Быстрая (2.1 ГБ)": {
@@ -84,7 +87,47 @@ MODES = {
     }
 }
 
+# --- ДОЛГОВРЕМЕННАЯ ПАМЯТЬ МЕЖДУ ЧАТАМИ ---
+class LongTermMemory:
+    def __init__(self, filepath=MEMORY_FILE):
+        self.filepath = filepath
+        self.facts = []
+        self.load()
 
+    def load(self):
+        if os.path.exists(self.filepath):
+            try:
+                with open(self.filepath, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        self.facts = data
+            except Exception:
+                self.facts = []
+
+    def save(self):
+        with open(self.filepath, "w", encoding="utf-8") as f:
+            json.dump(self.facts[-MAX_MEMORY_ITEMS:], f, ensure_ascii=False, indent=2)
+
+    def add_facts(self, new_lines):
+        for line in new_lines:
+            clean = line.strip(" -•*1234567890.")
+            if len(clean) > 8 and clean not in self.facts:
+                self.facts.append(clean)
+        self.facts = self.facts[-MAX_MEMORY_ITEMS:]
+        self.save()
+
+    def get_prompt_block(self):
+        if not self.facts:
+            return ""
+        joined = "\n".join(f"- {fact}" for fact in self.facts)
+        return f"\n\n[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ И ПРОШЛЫХ ЧАТАХ]:\n{joined}"
+
+    def clear(self):
+        self.facts = []
+        if os.path.exists(self.filepath):
+            os.remove(self.filepath)
+
+# --- ВСТРОЕННАЯ БАЗА ДАННЫХ ПК ---
 class LocalPCIndex:
     def __init__(self, db_path=DB_FILE):
         self.db_path = db_path
@@ -145,17 +188,20 @@ class LocalPCIndex:
         scored.sort(key=lambda x: x[0], reverse=True)
         return "\n\n".join(f"--- Файл: {fname} ---\n{text}" for _, fname, text in scored[:top_k])
 
-
+# --- ГЛАВНОЕ ОКНО ПРИЛОЖЕНИЯ ---
 class ClaudeLocalApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Claude Local Studio — Автономный ИИ без ограничений")
+        self.title("Claude Local Studio — Автономный ИИ с долговременной памятью")
         self.geometry("1160x780")
         self.configure(fg_color=COLORS["bg_main"])
 
         os.makedirs(MODELS_DIR, exist_ok=True)
         self.pc_index = LocalPCIndex()
+        self.memory = LongTermMemory()
+        self.chat_history = []  # История текущего диалога
+
         self.selected_folder = ""
         self.current_mode = "Sonnet 3.7 • Баланс (4.7 ГБ)"
         self.current_ai_textbox = None
@@ -171,7 +217,7 @@ class ClaudeLocalApp(ctk.CTk):
     def _build_sidebar(self):
         self.sidebar = ctk.CTkFrame(self, width=280, corner_radius=0, fg_color=COLORS["bg_sidebar"])
         self.sidebar.grid(row=0, column=0, sticky="nsew")
-        self.sidebar.grid_rowconfigure(9, weight=1)
+        self.sidebar.grid_rowconfigure(11, weight=1)
 
         logo_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         logo_frame.grid(row=0, column=0, padx=20, pady=(24, 15), sticky="ew")
@@ -182,15 +228,15 @@ class ClaudeLocalApp(ctk.CTk):
         ).pack(side="left")
 
         ctk.CTkLabel(
-            logo_frame, text="STANDALONE", font=ctk.CTkFont(size=10, weight="bold"),
-            text_color=COLORS["text_secondary"]
+            logo_frame, text="MEMORY ON", font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=COLORS["success"]
         ).pack(side="right", pady=(6, 0))
 
         ctk.CTkButton(
             self.sidebar, text="+  Новый диалог", fg_color=COLORS["bg_input"], hover_color=COLORS["border"],
             text_color=COLORS["text_primary"], border_width=1, border_color=COLORS["border"],
             corner_radius=10, height=38, anchor="w", command=self.clear_chat
-        ).grid(row=1, column=0, padx=18, pady=(0, 20), sticky="ew")
+        ).grid(row=1, column=0, padx=18, pady=(0, 18), sticky="ew")
 
         ctk.CTkLabel(
             self.sidebar, text="ВЕРСИЯ ИНТЕЛЛЕКТА", font=ctk.CTkFont(size=11, weight="bold"),
@@ -216,31 +262,38 @@ class ClaudeLocalApp(ctk.CTk):
             hover_color=COLORS["accent_hover"], text_color="#FFFFFF", corner_radius=10, height=36,
             font=ctk.CTkFont(size=12, weight="bold"), command=self.start_model_download
         )
-        self.btn_install.grid(row=5, column=0, padx=18, pady=(0, 22), sticky="ew")
+        self.btn_install.grid(row=5, column=0, padx=18, pady=(0, 18), sticky="ew")
 
         ctk.CTkLabel(
-            self.sidebar, text="БАЗА ЗНАНИЙ КОМПЬЮТЕРА", font=ctk.CTkFont(size=11, weight="bold"),
+            self.sidebar, text="ПАМЯТЬ И БАЗА ПК", font=ctk.CTkFont(size=11, weight="bold"),
             text_color=COLORS["text_secondary"]
         ).grid(row=6, column=0, padx=20, pady=(0, 6), sticky="w")
+
+        self.btn_memory = ctk.CTkButton(
+            self.sidebar, text=f"🧠 Память чатов ({len(self.memory.facts)})", fg_color=COLORS["bg_input"],
+            hover_color=COLORS["border"], text_color=COLORS["text_primary"], corner_radius=10,
+            height=36, anchor="w", command=self.open_memory_window
+        )
+        self.btn_memory.grid(row=7, column=0, padx=18, pady=4, sticky="ew")
 
         self.btn_folder = ctk.CTkButton(
             self.sidebar, text="📁 Выбрать папку на ПК", fg_color=COLORS["bg_input"],
             hover_color=COLORS["border"], text_color=COLORS["text_primary"], corner_radius=10,
             height=36, anchor="w", command=self.select_folder
         )
-        self.btn_folder.grid(row=7, column=0, padx=18, pady=4, sticky="ew")
+        self.btn_folder.grid(row=8, column=0, padx=18, pady=4, sticky="ew")
 
         self.btn_index = ctk.CTkButton(
-            self.sidebar, text="⚡ Индексировать в память ИИ", fg_color="transparent",
+            self.sidebar, text="⚡ Индексировать папку", fg_color="transparent",
             hover_color=COLORS["bg_input"], border_width=1, border_color=COLORS["border"],
             text_color=COLORS["text_primary"], corner_radius=10, height=34, command=self.start_indexing
         )
-        self.btn_index.grid(row=8, column=0, padx=18, pady=4, sticky="ew")
+        self.btn_index.grid(row=9, column=0, padx=18, pady=4, sticky="ew")
 
         bottom_card = ctk.CTkFrame(
             self.sidebar, fg_color=COLORS["bg_input"], corner_radius=12, border_width=1, border_color=COLORS["border"]
         )
-        bottom_card.grid(row=10, column=0, padx=18, pady=18, sticky="ew")
+        bottom_card.grid(row=12, column=0, padx=18, pady=18, sticky="ew")
 
         self.ram_label = ctk.CTkLabel(
             bottom_card, text="ОЗУ: проверка...", font=ctk.CTkFont(size=11, weight="bold"),
@@ -298,10 +351,56 @@ class ClaudeLocalApp(ctk.CTk):
             banner, text="✳ Чем я могу помочь с кодом сегодня?",
             font=ctk.CTkFont(family="Georgia", size=24), text_color=COLORS["text_primary"]
         ).pack()
+        mem_count = len(self.memory.facts)
         ctk.CTkLabel(
-            banner, text="100% автономно внутри Python • Без цензуры • Лимит: 10 ГБ Диск / 6 ГБ ОЗУ",
+            banner,
+            text=f"Память между чатами активна ({mem_count} фактов) • Без цензуры • Лимит: 10 ГБ Диск / 6 ГБ ОЗУ",
             font=ctk.CTkFont(size=12), text_color=COLORS["text_secondary"]
         ).pack(pady=(4, 0))
+
+    def open_memory_window(self):
+        win = ctk.CTkToplevel(self)
+        win.title("Долговременная память ИИ (между чатами)")
+        win.geometry("600x480")
+        win.configure(fg_color=COLORS["bg_main"])
+        win.attributes("-topmost", True)
+
+        ctk.CTkLabel(
+            win, text="Что нейросеть помнит о вас и ваших проектах:",
+            font=ctk.CTkFont(size=14, weight="bold"), text_color=COLORS["text_primary"]
+        ).pack(padx=20, pady=(16, 8), anchor="w")
+
+        box = ctk.CTkTextbox(
+            win, fg_color=COLORS["bg_input"], text_color=COLORS["text_primary"],
+            font=ctk.CTkFont(size=13), wrap="word"
+        )
+        box.pack(fill="both", expand=True, padx=20, pady=8)
+        box.insert("1.0", "\n".join(self.memory.facts))
+
+        btn_frame = ctk.CTkFrame(win, fg_color="transparent")
+        btn_frame.pack(fill="x", padx=20, pady=(4, 16))
+
+        def save_edits():
+            lines = [l.strip() for l in box.get("1.0", "end").split("\n") if l.strip()]
+            self.memory.facts = lines[-MAX_MEMORY_ITEMS:]
+            self.memory.save()
+            self.btn_memory.configure(text=f"🧠 Память чатов ({len(self.memory.facts)})")
+            win.destroy()
+
+        def clear_all():
+            self.memory.clear()
+            box.delete("1.0", "end")
+            self.btn_memory.configure(text="🧠 Память чатов (0)")
+
+        ctk.CTkButton(
+            btn_frame, text="Сохранить изменения", fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"], command=save_edits
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            btn_frame, text="Очистить всю память", fg_color=COLORS["danger"],
+            hover_color="#A84444", command=clear_all
+        ).pack(side="right")
 
     def create_message_card(self, sender, initial_text=""):
         is_user = sender == "Вы"
@@ -362,6 +461,7 @@ class ClaudeLocalApp(ctk.CTk):
         self.mode_desc.configure(text=MODES[choice]["desc"])
 
     def clear_chat(self):
+        self.chat_history = []
         for widget in self.chat_scroll.winfo_children():
             widget.destroy()
         self.add_system_banner()
@@ -402,7 +502,7 @@ class ClaudeLocalApp(ctk.CTk):
                 os.remove(os.path.join(MODELS_DIR, f))
             except Exception:
                 pass
-        self.status_label.configure(text="Диск и база данных полностью очищены", text_color=COLORS["success"])
+        self.status_label.configure(text="Диск и база данных очищены", text_color=COLORS["success"])
 
     def select_folder(self):
         folder = filedialog.askdirectory()
@@ -448,15 +548,16 @@ class ClaudeLocalApp(ctk.CTk):
         self.current_ai_textbox = self.create_message_card("AI", "")
 
         self.btn_send.configure(state="disabled")
-        self.status_label.configure(text="ИИ генерирует код (лимит 6 ГБ ОЗУ)...", text_color=COLORS["accent"])
+        self.status_label.configure(text="ИИ генерирует и обновляет память...", text_color=COLORS["accent"])
 
         threading.Thread(target=self._generate_worker, args=(query, cfg, model_path), daemon=True).start()
 
     def _generate_worker(self, query, cfg, model_path):
         llm = None
+        full_reply = ""
         try:
             context_data = self.pc_index.search(query, top_k=3)
-            sys_msg = cfg["prompt"]
+            sys_msg = cfg["prompt"] + self.memory.get_prompt_block()
             if context_data:
                 sys_msg += f"\n\nИспользуй эти файлы с компьютера пользователя как базу знаний:\n{context_data}"
 
@@ -467,11 +568,13 @@ class ClaudeLocalApp(ctk.CTk):
                 verbose=False
             )
 
+            # Передаем долговременную память + последние 6 реплик текущего диалога
+            messages = [{"role": "system", "content": sys_msg}]
+            messages.extend(self.chat_history[-6:])
+            messages.append({"role": "user", "content": query})
+
             stream = llm.create_chat_completion(
-                messages=[
-                    {"role": "system", "content": sys_msg},
-                    {"role": "user", "content": query}
-                ],
+                messages=messages,
                 temperature=cfg["temp"],
                 stream=True
             )
@@ -479,9 +582,32 @@ class ClaudeLocalApp(ctk.CTk):
             for chunk in stream:
                 delta = chunk["choices"][0]["delta"]
                 if "content" in delta:
-                    self.after(0, self._append_stream_chunk, delta["content"])
+                    token = delta["content"]
+                    full_reply += token
+                    self.after(0, self._append_stream_chunk, token)
 
-            self.status_label.configure(text="Готов (ОЗУ освобождена)", text_color=COLORS["success"])
+            self.chat_history.append({"role": "user", "content": query})
+            self.chat_history.append({"role": "assistant", "content": full_reply})
+
+            # Тихое извлечение ключевых фактов в долговременную память (чтобы не было амнезии между чатами)
+            self.status_label.configure(text="Сохранение фактов в память...", text_color=COLORS["accent"])
+            mem_prompt = (
+                "Извлеки из этого сообщения пользователя только важные постоянные факты, его предпочтения, "
+                "имена, стек технологий или детали его проектов, которые нужно запомнить для будущих чатов. "
+                "Пиши кратко, по 1 факту на строку. Если запоминать нечего (просто вопрос или приветствие) — напиши ПУСТО.\n\n"
+                f"Сообщение пользователя: {query}"
+            )
+            mem_res = llm.create_chat_completion(
+                messages=[{"role": "user", "content": mem_prompt}],
+                temperature=0.1,
+                max_tokens=120
+            )
+            extracted = mem_res["choices"][0]["message"]["content"].strip()
+            if extracted and "ПУСТО" not in extracted.upper():
+                self.memory.add_facts(extracted.split("\n"))
+                self.after(0, lambda: self.btn_memory.configure(text=f"🧠 Память чатов ({len(self.memory.facts)})"))
+
+            self.status_label.configure(text="Готов (Память обновлена, ОЗУ свободна)", text_color=COLORS["success"])
         except Exception as e:
             self.after(0, self._append_stream_chunk, f"\n[Ошибка генерации]: {e}")
             self.status_label.configure(text="Ошибка ядра", text_color=COLORS["danger"])
@@ -498,7 +624,6 @@ class ClaudeLocalApp(ctk.CTk):
             self._auto_resize_textbox(self.current_ai_textbox)
             self.current_ai_textbox.configure(state="disabled")
             self.chat_scroll._parent_canvas.yview_moveto(1.0)
-
 
 if __name__ == "__main__":
     app = ClaudeLocalApp()
