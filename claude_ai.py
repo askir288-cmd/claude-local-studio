@@ -1,35 +1,12 @@
 import os
 import sys
 import json
-import subprocess
 import threading
 import pickle
 import math
 import re
 import gc
 from collections import Counter
-
-# --- АВТОУСТАНОВКА ПЕРЕДОВЫХ МОДУЛЕЙ ПРИ ПЕРВОМ ЗАПУСКЕ ---
-REQUIRED_PACKAGES = {
-    "customtkinter": "customtkinter",
-    "psutil": "psutil",
-    "huggingface_hub": "huggingface-hub",
-    "llama_cpp": "llama-cpp-python"
-}
-
-def bootstrap_environment():
-    missing = []
-    for mod, pkg in REQUIRED_PACKAGES.items():
-        try:
-            __import__(mod)
-        except ImportError:
-            missing.append(pkg)
-    if missing:
-        print(f"[*] Первый запуск: установка передового ядра ({', '.join(missing)})...")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", *missing])
-        os.execv(sys.executable, [sys.executable] + sys.argv)
-
-bootstrap_environment()
 
 import psutil
 import tkinter as tk
@@ -62,7 +39,7 @@ MEMORY_FILE = "./long_term_memory.json"
 MAX_FILE_SIZE = 1 * 1024 * 1024  # Лимит 1 МБ на файл при индексации
 MAX_MEMORY_ITEMS = 45
 
-# ПЕРЕДОВЫЕ МОДЕЛИ 2026 ГОДА (HERETIC / ABLITERATED — ПОЛНОЕ СНЯТИЕ ЦЕНЗУРЫ)
+# ПЕРЕДОВЫЕ МОДЕЛИ (HERETIC / UNCENSORED — ПОЛНОЕ СНЯТИЕ ЦЕНЗУРЫ)
 MODES = {
     "Astra 4 • Сверхбыстрая (2.7 ГБ)": {
         "repo": "HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive",
@@ -87,7 +64,6 @@ MODES = {
     }
 }
 
-# --- ДОЛГОВРЕМЕННАЯ ПАМЯТЬ МЕЖДУ ЧАТАМИ ---
 class LongTermMemory:
     def __init__(self, filepath=MEMORY_FILE):
         self.filepath = filepath
@@ -127,17 +103,15 @@ class LongTermMemory:
         if os.path.exists(self.filepath):
             os.remove(self.filepath)
 
-# --- ПРОДВИНУТЫЙ ПОИСКОВЫЙ ДВИЖОК BM25 ПО ФАЙЛАМ ПК ---
 class AdvancedBM25Index:
     def __init__(self, db_path=DB_FILE):
         self.db_path = db_path
-        self.chunks = []       # (filename, text, Counter)
-        self.idf = {}          # Inverse Document Frequency
+        self.chunks = []
+        self.idf = {}
         self.avgdl = 0.0
         self.load()
 
     def _tokenize(self, text):
-        # Разбивает также CamelCase и snake_case для точного поиска по коду
         expanded = re.sub(r'([a-z])([A-Z])', r'\1 \2', text).replace('_', ' ')
         return re.findall(r'\w+', expanded.lower())
 
@@ -208,7 +182,6 @@ class AdvancedBM25Index:
         scored.sort(key=lambda x: x[0], reverse=True)
         return "\n\n".join(f"--- Файл ПК: {fname} ---\n{text}" for _, fname, text in scored[:top_k])
 
-# --- ГЛАВНОЕ ОКНО ПРИЛОЖЕНИЯ ---
 class ClaudeLocalApp(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -472,7 +445,6 @@ class ClaudeLocalApp(ctk.CTk):
 
     def save_to_file(self, textbox):
         content = textbox.get("1.0", "end-1c")
-        # Извлекаем первый блок кода ```...```, если он есть
         code_match = re.search(r"```[a-zA-Z0-9+#-]*\n(.*?)```", content, re.DOTALL)
         to_save = code_match.group(1) if code_match else content
         filepath = filedialog.asksaveasfilename(defaultextension=".py", title="Сохранить код на ПК")
@@ -598,7 +570,6 @@ class ClaudeLocalApp(ctk.CTk):
             if context_data:
                 sys_msg += f"\n\nИспользуй эти релевантные фрагменты с ПК пользователя:\n{context_data}"
 
-            # Передовые оптимизации llama.cpp: Flash Attention + квантизация KV-кэша (type_k=8, type_v=8)
             llm = Llama(
                 model_path=model_path,
                 n_ctx=6144,
@@ -632,7 +603,6 @@ class ClaudeLocalApp(ctk.CTk):
             self.chat_history.append({"role": "user", "content": query})
             self.chat_history.append({"role": "assistant", "content": full_reply})
 
-            # Обновление долговременной памяти
             mem_prompt = (
                 "Выпиши из сообщения пользователя только важные постоянные факты (языки, проекты, правила, имена), "
                 "которые нужно помнить в будущих чатах. По 1 факту на строку. Если таких нет — напиши ПУСТО.\n\n"
