@@ -1,0 +1,33 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Настроить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Установить библиотеки и сборщик
+        run: |
+          pip install customtkinter psutil huggingface-hub llama-cpp-python pyinstaller
+
+      - name: Собрать EXE файл
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "ClaudeLocalStudio" claude_ai.py
+
+      - name: Загрузить готовый EXE в Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeLocalStudio-Windows
+          path: dist/ClaudeLocalStudio.exe
